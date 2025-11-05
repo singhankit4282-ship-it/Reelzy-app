@@ -1,0 +1,61 @@
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      allow read;
+      allow write: if isOwner(userId);
+    }
+    
+    match /posts/{postId} {
+      allow read;
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+    
+    // For simplicity, allowing any signed-in user to view stories.
+    // In a real app, you'd check for follower relationships.
+    match /stories/{userId}/{storyId} {
+        allow read: if isSignedIn();
+        allow write: if isOwner(userId);
+    }
+
+    function isChatParticipant(chatId) {
+      return isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+    }
+
+    match /chats/{chatId} {
+      allow read, write: if isChatParticipant(chatId);
+    }
+
+    match /chats/{chatId}/messages/{messageId} {
+      allow read: if isChatParticipant(chatId);
+      allow create: if isSignedIn() && request.auth.uid == request.resource.data.senderId && isChatParticipant(chatId);
+    }
+
+    function isGroupMember(groupId) {
+      return isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+    }
+    
+    match /groups/{groupId} {
+      allow read: if isGroupMember(groupId);
+      // Only the creator can edit group details, but members can be added/removed.
+      // For simplicity here, we allow any member to edit. A real app might have more granular roles.
+      allow write: if isGroupMember(groupId);
+    }
+
+    match /groups/{groupId}/messages/{messageId} {
+      allow read: if isGroupMember(groupId);
+      allow create: if isGroupMember(groupId) && request.auth.uid == request.resource.data.senderId;
+    }
+  }
+}
